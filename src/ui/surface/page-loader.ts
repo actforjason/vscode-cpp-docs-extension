@@ -168,9 +168,15 @@ export async function loadPageInWebview(
     if (!resolvedFile.startsWith(resolvedBase + path.sep) && resolvedFile !== resolvedBase) {
         return false;
     }
+    if (!existsSync(resolvedFile)) {
+        return false;
+    }
     const pageDirUri = vscode.Uri.file(path.dirname(filePath));
     const documentsDir = vscode.Uri.file(docset.documentsDir);
 
+    const language: 'en' | 'zh' = target.pagePath.replace(/\\/g, '/').startsWith('zh/')
+        ? 'zh'
+        : 'en';
     const ctx = makeSharedCtx(webview, bootstrapUri, deps);
     const html = await renderPage(ctx, {
         filePath,
@@ -178,6 +184,7 @@ export async function loadPageInWebview(
         pageDirUri,
         documentsDir,
         attributionEnabled: deps.attributionEnabled(),
+        language,
         cppStandard: deps.cppStandard.current().token,
         // Per-load scroll target: anchor when the click carried `#frag`,
         // otherwise undefined which the template treats as "scroll to top".
@@ -213,7 +220,7 @@ export async function loadPageInWebview(
  * so we strip both.
  */
 function pagePathForAttribution(rel: string): string {
-    return rel.replace(/\\/g, '/').replace(/\.html?$/, '').replace(/^en\//, '');
+    return rel.replace(/\\/g, '/').replace(/\.html?$/, '').replace(/^(?:en|zh)\//, '');
 }
 
 /**

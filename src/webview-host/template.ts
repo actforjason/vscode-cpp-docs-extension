@@ -104,6 +104,8 @@ export interface AttributionContext {
      * suppressed via the `cppref-attribution--hidden` class.
      */
     enabled: boolean;
+    /** Docset language (`'en'` or `'zh'`), used to pick `en.` vs `zh.cppreference.com`. */
+    language?: 'en' | 'zh';
 }
 
 export function generateNonce(): string {
@@ -275,6 +277,11 @@ body #mw-content-text {
   max-width: 100% !important;
   margin: 0 auto !important;
   box-sizing: border-box;
+  font-size: 1em;
+}
+body.cpp-navbar div#content,
+body.cpp-page-template div#content {
+  padding-top: 16px;
 }
 body .t-example-live-link {
   display: none !important;
@@ -829,7 +836,27 @@ body tr.t-dcl-rev-hitem > td {
 /* Generic default for plain <th>/<td> — applies when no t-* class
    wins specificity. */
 body th, body td {
-  padding: 0.55rem 0.85rem;
+  padding: 0.35rem 0.5rem;
+}
+body .t-dcl-begin td {
+  overflow-wrap: break-word;
+  word-break: normal;
+}
+body .t-dcl > td:first-child,
+body .t-dcl-h > td {
+  min-width: 22rem;
+}
+body .wikitable th:last-child,
+body .wikitable td:last-child {
+  min-width: 8rem;
+}
+body .t-dcl > td:first-child {
+  padding: 0.25rem 0.75rem 0.25rem 0.5rem !important;
+}
+body .t-dcl > td:first-child pre {
+  white-space: pre-wrap;
+  word-break: normal;
+  overflow-wrap: break-word;
 }
 
 /* Description-table cells: the shape we actually had to fix.
@@ -955,10 +982,13 @@ body .t-dcl-begin tr:not(.t-dcl-rev-hitem):not(.t-dcl-h):hover {
      Keeps the row visually distinct without changing geometry. */
   box-shadow: inset 0 0 0 9999px rgba(127, 127, 127, 0.04);
 }
+body tt, body .mw-geshi, body .t-lc, body #wpTextbox1 {
+  font-family: var(--vscode-editor-font-family, var(--vscode-font-family, monospace)) !important;
+}
 body code, body pre, body kbd, body samp,
 body .t-c, body .t-cc, body .mw-code, body .mw-highlight,
 body .source-cpp, body .source-c {
-  font-family: var(--vscode-editor-font-family) !important;
+  font-family: var(--vscode-editor-font-family, var(--vscode-font-family, monospace)) !important;
   background-color: var(--cppref-code-bg) !important;
   color: var(--cppref-code-fg) !important;
 }
@@ -1053,7 +1083,7 @@ body tt > i {
    inline wrapper. Real prose-level inline code (a <code> in a
    paragraph of text) still gets the inline-code chip because such
    paragraphs never contain .mw-geshi children. */
-body p:has(.mw-geshi) > code {
+body p:has(.mw-geshi, .mw-highlight) > code {
   background-color: transparent !important;
   border: none !important;
   border-radius: 0 !important;
@@ -1074,7 +1104,7 @@ body :not(.mw-highlight) > .t-spar {
   border-radius: 4px;
   font-size: 0.92em;
 }
-body pre, body .t-example-live, body .mw-highlight {
+body pre, body .t-example-live, body div.mw-highlight {
   padding: 0.85rem;
   overflow-x: auto;
   border: 1px solid var(--cppref-accent-warm) !important;
@@ -1096,7 +1126,8 @@ body pre, body .t-example-live, body .mw-highlight {
    the inner pre's styling when it lives inside an .mw-geshi.
    For C/C++ code blocks this branch never matches — syntax.ts
    replaces the whole .mw-geshi wrapper with pre.cppref-hljs-pre. */
-body div.mw-geshi pre {
+body div.mw-geshi pre,
+body div.mw-highlight pre {
   border: none !important;
   border-radius: 0 !important;
   padding: 0 !important;
@@ -1211,6 +1242,62 @@ body .mw-geshi .br0 {
    them as kw4 in some pages and as a span with class re0 in others. */
 body .mw-geshi .re0,
 body .mw-geshi .re1 {
+  color: var(--cppref-syn-preproc) !important;
+}
+
+/* Pygments tokens (.mw-highlight) — used by newer MediaWiki / zh dumps
+   for short declaration blocks (e.g. t-dcl) and inline snippets that
+   syntax.ts does not replace with highlight.js. */
+body .mw-highlight,
+body .mw-highlight pre,
+body .mw-highlight span {
+  color: var(--cppref-code-fg) !important;
+  background-color: transparent !important;
+}
+body .mw-highlight .k,
+body .mw-highlight .kd,
+body .mw-highlight .kn,
+body .mw-highlight .kp,
+body .mw-highlight .kr {
+  color: var(--cppref-syn-keyword) !important;
+}
+body .mw-highlight .kt,
+body .mw-highlight .nc {
+  color: var(--cppref-syn-type) !important;
+}
+body .mw-highlight .nf,
+body .mw-highlight .fm {
+  color: var(--cppref-syn-function) !important;
+}
+body .mw-highlight .c,
+body .mw-highlight .c1,
+body .mw-highlight .cm,
+body .mw-highlight .ch {
+  color: var(--cppref-syn-comment) !important;
+  font-style: italic;
+}
+body .mw-highlight .s,
+body .mw-highlight .s1,
+body .mw-highlight .s2,
+body .mw-highlight .sc,
+body .mw-highlight .se,
+body .mw-highlight .cpf {
+  color: var(--cppref-syn-string) !important;
+}
+body .mw-highlight .m,
+body .mw-highlight .mi,
+body .mw-highlight .mf,
+body .mw-highlight .mh,
+body .mw-highlight .mb,
+body .mw-highlight .mo {
+  color: var(--cppref-syn-number) !important;
+}
+body .mw-highlight .o,
+body .mw-highlight .ow,
+body .mw-highlight .p {
+  color: var(--cppref-syn-operator) !important;
+}
+body .mw-highlight .cp {
   color: var(--cppref-syn-preproc) !important;
 }
 
@@ -1550,7 +1637,7 @@ body :is(h1,h2,h3,h4,h5,h6)[id] .cppref-anchor:hover {
   display: flex;
   align-items: center;
   gap: 0.5em;
-  margin: calc(-1 * clamp(0.75rem, 2vw, 1.75rem)) calc(-1 * clamp(0.85rem, 3vw, 2rem)) 1.2rem;
+  margin: calc(-1 * clamp(0.75rem, 2vw, 1.75rem)) calc(-1 * clamp(0.85rem, 3vw, 2rem)) 0rem;
   padding: 0.55rem clamp(0.85rem, 3vw, 2rem);
   /* Solid panel background -- must fully occlude content scrolling
      underneath. Pre-fix this used --vscode-editorWidget-background,
@@ -1914,7 +2001,8 @@ export function buildAttributionFooter(ctx: AttributionContext): string {
     const cls = ctx.enabled
         ? 'cppref-attribution'
         : 'cppref-attribution cppref-attribution--hidden';
-    const upstream = `https://en.cppreference.com/w/${encodeURIComponent(ctx.pagePath).replace(/%2F/g, '/')}`;
+    const host = ctx.language === 'zh' ? 'zh.cppreference.com' : 'en.cppreference.com';
+    const upstream = `https://${host}/w/${encodeURIComponent(ctx.pagePath).replace(/%2F/g, '/')}`;
     // H-3 — cppreference content is dual-licensed CC BY-SA 3.0 AND
     // GFDL. The footer cites both so the in-page attribution is
     // GFDL-compliant; the bundled `LICENSES/README.txt` (written by

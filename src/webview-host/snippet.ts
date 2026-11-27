@@ -49,6 +49,10 @@ export interface ExtractedSnippet {
     synopsisHtml: string;
     /** The first descriptive paragraph as HTML. */
     paragraphHtml: string;
+    /** Optional Parameters section HTML (when present and within budget). */
+    parametersHtml?: string;
+    /** Optional Return value section HTML (when present and within budget). */
+    returnValueHtml?: string;
     /** Synopsis as plain text. */
     synopsisText: string;
     /** Paragraph as plain text. */
@@ -412,14 +416,97 @@ export function extractSnippet(
         }
     }
 
+    let parametersHtml: string | undefined;
+    let returnValueHtml: string | undefined;
+    if (!truncated && maxChars > 0) {
+        parametersHtml = extractSectionByIds(html, ['Parameters', '参数']);
+        returnValueHtml = extractSectionByIds(html, ['Return_value', '返回值']);
+    }
+
     return {
         synopsisHtml,
         paragraphHtml,
+        ...(parametersHtml ? { parametersHtml } : {}),
+        ...(returnValueHtml ? { returnValueHtml } : {}),
         synopsisText,
         paragraphText,
         totalChars: synopsisText.length + paragraphText.length,
         truncated
     };
+}
+
+function sanitizeSectionHtml(raw: string): string {
+    const out: string[] = [];
+    let skipDepth = 0;
+    let spacerDepth = 0;
+    const parser = new Parser(
+        {
+            onopentag(name, attribs) {
+                if (skipDepth > 0) {
+                    skipDepth++;
+                    return;
+                }
+                if (spacerDepth > 0) {
+                    spacerDepth++;
+                    return;
+                }
+                if (STRIPPED_TAGS.has(name)) {
+                    skipDepth = 1;
+                    return;
+                }
+                // Replace `<div class="spacer"></div>` (used after `-` in
+                // `.t-par-req` rows) with a space so the bullet stays inline.
+                if (
+                    name === 'div' &&
+                    typeof attribs.class === 'string' &&
+                    /\bspacer\b/.test(attribs.class)
+                ) {
+                    spacerDepth = 1;
+                    out.push(' ');
+                    return;
+                }
+                out.push(`<${name}${serializeAttrs(attribs, name)}>`);
+            },
+            ontext(text) {
+                if (skipDepth > 0 || spacerDepth > 0) return;
+                out.push(escapeText(text));
+            },
+            onclosetag(name) {
+                if (skipDepth > 0) {
+                    skipDepth--;
+                    return;
+                }
+                if (spacerDepth > 0) {
+                    spacerDepth--;
+                    return;
+                }
+                if (VOID_TAGS.has(name)) return;
+                out.push(`</${name}>`);
+            }
+        },
+        { decodeEntities: true, lowerCaseTags: true, lowerCaseAttributeNames: true }
+    );
+    parser.write(raw);
+    parser.end();
+    return out.join('').trim();
+}
+
+function extractSectionByIds(html: string, ids: readonly string[]): string | undefined {
+    const escapedIds = ids.map((id) => id.replace(/[.*+?^${}()|[\]\\]/g, '\\$&')).join('|');
+    const headingRe = new RegExp(
+        `<h3\\b[^>]*>(?:(?!<\\/h3>)[\\s\\S])*?\\bid=["'](?:${escapedIds})["'](?:(?!<\\/h3>)[\\s\\S])*?<\\/h3>`,
+        'i'
+    );
+    const m = headingRe.exec(html);
+    if (!m) return undefined;
+    const start = m.index;
+    const afterHeading = start + m[0].length;
+    const endRe = /<h[23]\b|<!--\s*\/bodytext|class=["'][^"']*\bprintfooter\b/i;
+    const tail = html.slice(afterHeading);
+    const endMatch = endRe.exec(tail);
+    const rawSlice = endMatch ? html.slice(start, afterHeading + endMatch.index) : html.slice(start);
+    const sanitized = sanitizeSectionHtml(rawSlice);
+    return sanitized.length > 0 ? sanitized : undefined;
 }
 
 /**

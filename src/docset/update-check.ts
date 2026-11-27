@@ -8,7 +8,7 @@
 // Per docs/05-plan.md M6 ("Update notification: when a new cppreference
 // version is detected, status-bar item invites the user to update").
 
-import type { Fetcher, ReleaseInfo } from './cppreference-installer.js';
+import type { DocsetLanguage, Fetcher, ReleaseInfo } from './cppreference-installer.js';
 import { fetchLatestRelease } from './cppreference-installer.js';
 
 export type UpdateState = 'up-to-date' | 'update-available' | 'no-installation';
@@ -81,6 +81,7 @@ const LAST_SEEN_KEY = 'cppDocs.cppreference.lastSeenVersion';
  */
 export async function evaluateUpdate(deps: {
     installedVersion: string | undefined;
+    language?: DocsetLanguage;
     fetcher?: Fetcher;
     /**
      * Inject the release fetcher for tests so the network is never
@@ -89,7 +90,9 @@ export async function evaluateUpdate(deps: {
     fetchLatest?: (fetcher?: Fetcher) => Promise<ReleaseInfo>;
     memento: UpdateMemento;
 }): Promise<UpdateDecision> {
-    const fetchLatest = deps.fetchLatest ?? fetchLatestRelease;
+    const fetchLatest =
+        deps.fetchLatest ??
+        ((f?: Fetcher) => fetchLatestRelease(f, deps.language ?? 'en'));
     let release: ReleaseInfo;
     try {
         release = await fetchLatest(deps.fetcher);

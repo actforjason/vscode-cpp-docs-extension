@@ -35,11 +35,18 @@ export interface ArchivePick {
     format: ArchiveFormat;
 }
 
-const RELEASES_URL =
-    'https://api.github.com/repos/PeterFeicht/cppreference-doc/releases/latest';
+export type DocsetLanguage = 'en' | 'zh';
 
-const RELEASE_BY_TAG_URL =
-    'https://api.github.com/repos/PeterFeicht/cppreference-doc/releases/tags/';
+const RELEASES_URLS: Record<DocsetLanguage, { latest: string; byTag: string }> = {
+    en: {
+        latest: 'https://api.github.com/repos/PeterFeicht/cppreference-doc/releases/latest',
+        byTag: 'https://api.github.com/repos/PeterFeicht/cppreference-doc/releases/tags/'
+    },
+    zh: {
+        latest: 'https://api.github.com/repos/myfreeer/cppreference2mshelp/releases/latest',
+        byTag: 'https://api.github.com/repos/myfreeer/cppreference2mshelp/releases/tags/'
+    }
+};
 
 const CHECKSUM_FILE_NAMES = ['checksums.txt', 'sha256sums.txt', 'SHA256SUMS'];
 
@@ -54,8 +61,11 @@ interface RawRelease {
     assets?: RawAsset[];
 }
 
-export async function fetchLatestRelease(fetcher: Fetcher = fetch as Fetcher): Promise<ReleaseInfo> {
-    return fetchReleaseAt(RELEASES_URL, fetcher);
+export async function fetchLatestRelease(
+    fetcher: Fetcher = fetch as Fetcher,
+    language: DocsetLanguage = 'en'
+): Promise<ReleaseInfo> {
+    return fetchReleaseAt(RELEASES_URLS[language].latest, fetcher);
 }
 
 /**
@@ -65,9 +75,10 @@ export async function fetchLatestRelease(fetcher: Fetcher = fetch as Fetcher): P
  */
 export async function fetchReleaseByTag(
     tag: string,
-    fetcher: Fetcher = fetch as Fetcher
+    fetcher: Fetcher = fetch as Fetcher,
+    language: DocsetLanguage = 'en'
 ): Promise<ReleaseInfo> {
-    return fetchReleaseAt(RELEASE_BY_TAG_URL + encodeURIComponent(tag), fetcher);
+    return fetchReleaseAt(RELEASES_URLS[language].byTag + encodeURIComponent(tag), fetcher);
 }
 
 async function fetchReleaseAt(url: string, fetcher: Fetcher): Promise<ReleaseInfo> {
@@ -199,11 +210,15 @@ export interface InstallOptions {
     /**
      * Pin a specific cppreference release tag (e.g. `"20250209"` or
      * `"v20250209"`). When omitted (or the literal string `"latest"`), the
-     * installer fetches the newest release from
-     * `PeterFeicht/cppreference-doc`. Honors
+     * installer fetches the newest release. Honors
      * `cppDocs.cppreference.version` when wired up by `manager.ts`.
      */
     version?: string;
+    /**
+     * Docset language (`'en'` or `'zh'`). Defaults to `'en'`.
+     * Honors `cppDocs.cppreference.language`.
+     */
+    language?: DocsetLanguage;
 }
 
 export interface InstalledLayout {
@@ -215,10 +230,16 @@ export interface InstalledLayout {
 export interface InstallResult extends InstalledLayout {
     status: 'installed' | 'already-current';
     version: string;
+    language: DocsetLanguage;
 }
 
-export function describeLayout(storageDir: string, version: string): InstalledLayout {
-    const rootPath = path.join(storageDir, version);
+export function describeLayout(
+    storageDir: string,
+    version: string,
+    language: DocsetLanguage = 'en'
+): InstalledLayout {
+    const dirName = language === 'zh' ? `${version}-zh` : version;
+    const rootPath = path.join(storageDir, dirName);
     return {
         rootPath,
         documentsDir: path.join(rootPath, 'reference'),
@@ -279,6 +300,7 @@ recipient can do so.
 export async function installCppreference(options: InstallOptions): Promise<InstallResult> {
     const fetcher = options.fetcher ?? (fetch as Fetcher);
     const progress = options.onProgress ?? (() => undefined);
+    const language: DocsetLanguage = options.language ?? 'en';
 
     const pinned =
         options.version !== undefined && options.version !== 'latest'
@@ -286,19 +308,24 @@ export async function installCppreference(options: InstallOptions): Promise<Inst
             : undefined;
     progress(
         pinned
-            ? `Fetching cppreference release info (pinned: ${pinned})`
-            : 'Fetching latest cppreference release info'
+            ? `Fetching cppreference (${language}) release info (pinned: ${pinned})`
+            : `Fetching latest cppreference (${language}) release info`
     );
     const release = pinned
-        ? await fetchReleaseByTag(pinned, fetcher)
-        : await fetchLatestRelease(fetcher);
-    const { rootPath, documentsDir, tagXmlPath } = describeLayout(options.storageDir, release.version);
+        ? await fetchReleaseByTag(pinned, fetcher, language)
+        : await fetchLatestRelease(fetcher, language);
+    const { rootPath, documentsDir, tagXmlPath } = describeLayout(
+        options.storageDir,
+        release.version,
+        language
+    );
 
     if (await pathExists(path.join(rootPath, 'INSTALLED'))) {
-        progress(`cppreference ${release.version} already installed`);
+        progress(`cppreference ${release.version} (${language}) already installed`);
         return {
             status: 'already-current',
             version: release.version,
+            language,
             rootPath,
             documentsDir,
             tagXmlPath
@@ -347,6 +374,7 @@ export async function installCppreference(options: InstallOptions): Promise<Inst
     return {
         status: 'installed',
         version: release.version,
+        language,
         rootPath,
         documentsDir,
         tagXmlPath

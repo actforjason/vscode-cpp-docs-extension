@@ -52,7 +52,8 @@ function computeAndApplyBaseSizeCorrection(): void {
     const actual = parseFloat(getComputedStyle(contentEl).fontSize);
     if (!actual || actual <= 0 || Math.abs(desired - actual) < 0.5) return;
 
-    baseSizeCorrection = desired / actual;
+    const ratio = desired / actual;
+    baseSizeCorrection = Math.min(1.35, Math.max(0.75, ratio));
     applyZoom(currentZoom);
 }
 

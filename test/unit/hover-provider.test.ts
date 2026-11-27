@@ -165,15 +165,15 @@ describe('buildHoverMarkdown', () => {
         const md = build({ paragraphHtml: '' });
         expect(md.value).toContain('void push_back');
         expect(md.value).not.toContain('Appends');
-        // Synopsis ends with one blank line (`\n\n`), then comes the link.
-        expect(md.value).toMatch(/<\/table>\n\n\[Open full reference\]/);
+        // Synopsis ends with one blank line (`\n\n`), then comes the footer (attribution + link).
+        expect(md.value).toMatch(/<\/table>\n\n_Source: cppreference\.com/);
     });
 
     it('paragraph only: synopsis absent and the paragraph is followed by the link', () => {
         const md = build({ synopsisHtml: '' });
         expect(md.value).not.toContain('void push_back');
         expect(md.value).toContain('Appends');
-        expect(md.value).toMatch(/<\/p>\n\n\[Open full reference\]/);
+        expect(md.value).toMatch(/<\/p>\n\n_Source: cppreference\.com/);
     });
 
     it('neither synopsis nor paragraph: header followed directly by the link', () => {
@@ -182,7 +182,7 @@ describe('buildHoverMarkdown', () => {
         expect(md.value).not.toContain('<table>');
         expect(md.value).toMatch(
             new RegExp(
-                `^\\*\\*cppreference\\*\\* — \`std::vector::push_back\`\\n\\n\\[Open full reference\\]`
+                `^\\*\\*cppreference\\*\\* — \`std::vector::push_back\`\\n\\n_Source: cppreference\\.com.*\\[Open full reference\\]`
             )
         );
     });

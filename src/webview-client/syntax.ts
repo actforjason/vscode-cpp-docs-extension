@@ -23,12 +23,14 @@ const CPP_LANG_HINTS: ReadonlyArray<string> = [
     'cpp',
     'source-cpp',
     'language-cpp',
-    'lang-cpp'
+    'lang-cpp',
+    'mw-highlight-lang-cpp'
 ];
 const C_LANG_HINTS: ReadonlyArray<string> = [
     'source-c',
     'language-c',
-    'lang-c'
+    'lang-c',
+    'mw-highlight-lang-c'
 ];
 
 function detectLanguage(el: Element): 'cpp' | 'c' | undefined {
@@ -55,7 +57,7 @@ function isBlockCode(el: Element): boolean {
 }
 
 function findWrapper(el: Element): Element {
-    const wrapper = el.closest('.mw-geshi');
+    const wrapper = el.closest('.mw-geshi, .mw-highlight');
     return wrapper ?? el;
 }
 
@@ -75,7 +77,7 @@ function inferFromChildren(el: Element): 'cpp' | 'c' | undefined {
 export function applySyntaxHighlight(root?: ParentNode): void {
     const scope: ParentNode = root ?? document.body;
     const candidates = scope.querySelectorAll<HTMLElement>(
-        'div.mw-geshi, pre.source-cpp, pre.source-c'
+        'div.mw-geshi, div.mw-highlight, pre.source-cpp, pre.source-c'
     );
     for (const el of Array.from(candidates)) {
         if (el.dataset['cpprefHljs'] === '1') continue;

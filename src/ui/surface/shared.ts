@@ -75,6 +75,7 @@ export interface PageRenderRequest {
      */
     documentsDir: vscode.Uri;
     attributionEnabled: boolean;
+    language?: 'en' | 'zh';
     cppStandard?: string;
     /**
      * Optional in-page anchor id. When set, the webview-client scrolls
@@ -188,7 +189,11 @@ export async function renderPage(
                 ? { anchor: req.anchor }
                 : {}
         ),
-        attribution: { pagePath: req.pagePath, enabled: req.attributionEnabled }
+        attribution: {
+            pagePath: req.pagePath,
+            enabled: req.attributionEnabled,
+            ...(req.language !== undefined ? { language: req.language } : {})
+        }
     });
 }
 

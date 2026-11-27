@@ -18,7 +18,7 @@ import { decodeHtmlEntities } from '../util/html-escape.js';
  *  - v2: per-page directive names (`if`, `define`, `embed`, ...); see
  *    docs/superpowers/plans/2026-05-22-preprocessor-directive-resolution.md
  */
-export const INDEXER_VERSION = 2;
+export const INDEXER_VERSION = 4;
 
 export const INDEXER_VERSION_KEY = 'cppDocs.indexerVersion';
 
@@ -103,13 +103,21 @@ export async function indexTagXml(
     xmlPath: string,
     db: IndexDB,
     docsetId: number,
-    documentsDir?: string
+    documentsDir?: string,
+    language: 'en' | 'zh' = 'en'
 ): Promise<IndexResult> {
-    const tagInserts = await collectInserts(xmlPath);
+    let tagInserts: SymbolInsert[] = [];
+    try {
+        tagInserts = await collectInserts(xmlPath, language);
+    } catch (err) {
+        // Some third-party / localized archives (e.g. zh html-book) omit
+        // the Doxygen tag XML; fall back cleanly to the disk HTML walker.
+        if ((err as NodeJS.ErrnoException)?.code !== 'ENOENT') throw err;
+    }
     // Doxygen-tag XML for cppreference covers ~10% of pages on disk —
     // ~640 of ~6,640 HTML pages have a tag entry. Everything under
-    // `en/c/` (626 pages — entire C library) and large swaths of
-    // `en/cpp/` (`ranges/`, `language/`, `named_req/`, `concepts/`,
+    // `<lang>/c/` (626 pages — entire C library) and large swaths of
+    // `<lang>/cpp/` (`ranges/`, `language/`, `named_req/`, `concepts/`,
     // `keyword/`, `preprocessor/`, `algorithm/`, `header/`, …) are
     // present on disk but absent from the tag file.
     //
@@ -117,14 +125,18 @@ export async function indexTagXml(
     // already appears in a tag entry are skipped (the tag entries
     // carry richer metadata: parent class, arglist, member kind).
     const diskInserts = documentsDir
-        ? await collectDiskInserts(documentsDir, new Set(tagInserts.map((s) => s.filePath)))
+        ? await collectDiskInserts(
+              documentsDir,
+              new Set(tagInserts.map((s) => s.filePath)),
+              language
+          )
         : [];
     // Order matters for `lookupExact`'s "first row wins" tie-break: tag
     // entries (more authoritative) come first, then disk entries.
     const all = [...tagInserts, ...diskInserts];
     db.insertSymbols(docsetId, all);
     if (documentsDir)
-        await indexFtsContent(documentsDir, db, docsetId);
+        await indexFtsContent(documentsDir, db, docsetId, language);
 
     const byKind: Record<string, number> = {};
     for (const r of all)
@@ -139,15 +151,16 @@ export async function indexTagXml(
 export async function indexFtsContent(
     documentsDir: string,
     db: IndexDB,
-    docsetId: number
+    docsetId: number,
+    language: 'en' | 'zh' = 'en'
 ): Promise<void> {
     const { readFile, readdir, stat } = await import('node:fs/promises');
     const path = await import('node:path');
-    const enRoot = path.join(documentsDir, 'en');
+    const langRoot = path.join(documentsDir, language);
 
     let exists = false;
     try {
-        const s = await stat(enRoot);
+        const s = await stat(langRoot);
         exists = s.isDirectory();
     } catch {
         exists = false;
@@ -171,7 +184,7 @@ export async function indexFtsContent(
         batch = [];
     };
 
-    const stack: string[] = [enRoot];
+    const stack: string[] = [langRoot];
     while (stack.length > 0) {
         const dir = stack.pop()!;
         let entries: import('node:fs').Dirent[];
@@ -279,36 +292,36 @@ const PREPROCESSOR_DIRECTIVE_NAMES: Record<string, string[]> = {
  */
 const DISK_RULES: DiskCategoryRule[] = [
     // Skip — these are toc/index pages, not symbols.
-    { pathPrefix: 'en/cpp/symbol_index/', kind: 'Other', parent: null, skip: true },
-    { pathPrefix: 'en/cpp/links/', kind: 'Other', parent: null, skip: true },
+    { pathPrefix: 'cpp/symbol_index/', kind: 'Other', parent: null, skip: true },
+    { pathPrefix: 'cpp/links/', kind: 'Other', parent: null, skip: true },
     // C++ language pages — `cpp/language/auto.html` etc.
     {
-        pathPrefix: 'en/cpp/language/',
+        pathPrefix: 'cpp/language/',
         kind: 'Language',
         parent: null
     },
     // C++ keywords — `cpp/keyword/auto.html`. Title shape:
-    // `C++ keyword: auto - cppreference.com`.
+    // `C++ keyword: auto - cppreference.com` / `C++ 关键词：auto - cppreference.com`.
     {
-        pathPrefix: 'en/cpp/keyword/',
+        pathPrefix: 'cpp/keyword/',
         kind: 'Keyword',
         parent: null,
-        titlePrefix: /^C\+\+\s+keyword:\s+/i
+        titlePrefix: /^(?:C\+\+\s+keyword:\s+|C\+\+\s*关键词[：:]\s*)/i
     },
     // C++ keywords — PLURAL variant. cppreference's offline dump puts a
-    // handful of keyword pages under `en/cpp/keywords/` instead of
-    // `en/cpp/keyword/` (notably `typename.html`, `if.html`, and
+    // handful of keyword pages under `<lang>/cpp/keywords/` instead of
+    // `<lang>/cpp/keyword/` (notably `typename.html`, `if.html`, and
     // `static.html` as of the 2025-02-09 release). Without this rule
-    // they fell through to the catch-all `en/cpp/` rule and were
+    // they fell through to the catch-all `<lang>/cpp/` rule and were
     // indexed as `std::typename` / `std::if` / `std::static` — the
     // keyword resolver strategy then couldn't find them by their bare
     // name. Mirror the singular rule exactly so both directories
     // produce identical bare-name Keyword rows.
     {
-        pathPrefix: 'en/cpp/keywords/',
+        pathPrefix: 'cpp/keywords/',
         kind: 'Keyword',
         parent: null,
-        titlePrefix: /^C\+\+\s+keywords?:\s+/i
+        titlePrefix: /^(?:C\+\+\s+keywords?:\s+|C\+\+\s*关键词[：:]\s*)/i
     },
     // C++ identifiers-with-special-meaning — `cpp/identifier_with_special_meaning/final.html`,
     // `override.html`, `module.html`, `import.html`. These aren't true
@@ -319,7 +332,7 @@ const DISK_RULES: DiskCategoryRule[] = [
     // resolves to the right page without falling through to the
     // `std::` catch-all.
     {
-        pathPrefix: 'en/cpp/identifier_with_special_meaning/',
+        pathPrefix: 'cpp/identifier_with_special_meaning/',
         kind: 'Keyword',
         parent: null
     },
@@ -328,92 +341,93 @@ const DISK_RULES: DiskCategoryRule[] = [
     // supplies the canonical names per file so each page emits one row
     // per directive it documents.
     {
-        pathPrefix: 'en/cpp/preprocessor/',
+        pathPrefix: 'cpp/preprocessor/',
         kind: 'Directive',
         parent: null,
         names: PREPROCESSOR_DIRECTIVE_NAMES
     },
     // Named requirements — `cpp/named_req/Container.html`. Title:
-    // `C++ named requirements: Container - cppreference.com`.
+    // `C++ named requirements: Container - cppreference.com` / `C++ 具名要求：Container - cppreference.com`.
     {
-        pathPrefix: 'en/cpp/named_req/',
+        pathPrefix: 'cpp/named_req/',
         kind: 'Requirement',
         parent: null,
-        titlePrefix: /^C\+\+\s+named\s+requirements?:\s+/i
+        titlePrefix: /^(?:C\+\+\s+named\s+requirements?:\s+|C\+\+\s*具名要求[：:]\s*)/i
     },
     // Concepts (both `concept` and `concepts` paths exist across
     // cppreference releases). Pages live under `std::`.
     {
-        pathPrefix: 'en/cpp/concepts/',
+        pathPrefix: 'cpp/concepts/',
         kind: 'Concept',
         parent: 'std'
     },
     {
-        pathPrefix: 'en/cpp/concept/',
+        pathPrefix: 'cpp/concept/',
         kind: 'Concept',
         parent: 'std'
     },
     // Header pages — `cpp/header/vector.html`. Title is typically
-    // `Standard library header <vector> - cppreference.com`.
+    // `Standard library header <vector> - cppreference.com` / `标准库头文件 <vector> - cppreference.com`.
     {
-        pathPrefix: 'en/cpp/header/',
+        pathPrefix: 'cpp/header/',
         kind: 'Header',
         parent: null,
-        titlePrefix: /^Standard\s+library\s+header\s+/i
+        titlePrefix: /^(?:Standard\s+library\s+header\s+|标准库头文件\s*)/i
     },
     // C language pages.
     {
-        pathPrefix: 'en/c/language/',
+        pathPrefix: 'c/language/',
         kind: 'Language',
         parent: null
     },
-    // C keywords — `c/keyword/static.html`. Title: `C keywords: static`.
+    // C keywords — `c/keyword/static.html`. Title: `C keywords: static` / `C 关键词：static`.
     {
-        pathPrefix: 'en/c/keyword/',
+        pathPrefix: 'c/keyword/',
         kind: 'Keyword',
         parent: null,
-        titlePrefix: /^C\s+keywords?:\s+/i
+        titlePrefix: /^(?:C\s+keywords?:\s+|C\s*关键词[：:]\s*)/i
     },
     // C preprocessor directives. Same per-page name map as the C++ side
     // (the directive vocabulary is identical between the two languages).
     {
-        pathPrefix: 'en/c/preprocessor/',
+        pathPrefix: 'c/preprocessor/',
         kind: 'Directive',
         parent: null,
         names: PREPROCESSOR_DIRECTIVE_NAMES
     },
     // C header pages (e.g. `c/header/stdio.html`).
     {
-        pathPrefix: 'en/c/header/',
+        pathPrefix: 'c/header/',
         kind: 'Header',
         parent: null,
-        titlePrefix: /^Standard\s+library\s+header\s+/i
+        titlePrefix: /^(?:Standard\s+library\s+header\s+|标准库头文件\s*)/i
     },
     // Catch-all for the rest of the C library — `c/string/byte/isdigit.html`,
     // `c/io/printf.html`, etc. C symbols are top-level. Section landing pages
     // (e.g. `en/c/string.html` paired with `en/c/string/`) are skipped because
     // C has no namespaces — they're just category overviews, not symbols.
     {
-        pathPrefix: 'en/c/',
+        pathPrefix: 'c/',
         kind: 'Function',
         parent: null,
         skipToc: true
     },
     // Catch-all for `cpp/...` pages not covered by a more specific rule.
     // Default parent is `std` since cppreference uses the C++ stdlib
-    // namespace for nearly everything under en/cpp/. The walker re-derives
+    // namespace for nearly everything under <lang>/cpp/. The walker re-derives
     // the actual parent from each comma-separated name token below
     // (e.g. `std::ranges::sort` → parent `std::ranges`).
     {
-        pathPrefix: 'en/cpp/',
+        pathPrefix: 'cpp/',
         kind: 'Function',
         parent: 'std'
     }
 ];
 
 function pickRule(relPath: string): DiskCategoryRule | undefined {
+    const stripped = relPath.replace(/^(?:en|zh)\//, '');
     for (const rule of DISK_RULES) {
-        if (relPath.startsWith(rule.pathPrefix)) return rule;
+        if (stripped.startsWith(rule.pathPrefix)) return rule;
     }
     return undefined;
 }
@@ -499,10 +513,11 @@ export function resolveDiskSymbol(
     }
     // Use the rule's path prefix to suppress "always under std::"
     // synthesis for known C/non-namespace categories.
+    const normalizedPrefix = rulePathPrefix.replace(/^(?:en|zh)\//, '');
     const useRuleParent =
-        rulePathPrefix === 'en/cpp/' ||
-        rulePathPrefix === 'en/cpp/concepts/' ||
-        rulePathPrefix === 'en/cpp/concept/';
+        normalizedPrefix === 'cpp/' ||
+        normalizedPrefix === 'cpp/concepts/' ||
+        normalizedPrefix === 'cpp/concept/';
     const parent = useRuleParent ? ruleParent : null;
     return {
         qualifiedName: parent ? `${parent}::${cleaned}` : cleaned,
@@ -570,14 +585,15 @@ function detectKindFromHtml(html: string): 'Macro' | 'Constant' | undefined {
  */
 export async function collectDiskInserts(
     documentsDir: string,
-    alreadyIndexedPaths: ReadonlySet<string> = new Set()
+    alreadyIndexedPaths: ReadonlySet<string> = new Set(),
+    language: 'en' | 'zh' = 'en'
 ): Promise<SymbolInsert[]> {
     const { readFile, readdir, stat } = await import('node:fs/promises');
     const path = await import('node:path');
-    const enRoot = path.join(documentsDir, 'en');
+    const langRoot = path.join(documentsDir, language);
     let exists = false;
     try {
-        const s = await stat(enRoot);
+        const s = await stat(langRoot);
         exists = s.isDirectory();
     } catch {
         exists = false;
@@ -586,7 +602,7 @@ export async function collectDiskInserts(
 
     const inserts: SymbolInsert[] = [];
     const seenQualified = new Set<string>();
-    const stack: string[] = [enRoot];
+    const stack: string[] = [langRoot];
     while (stack.length > 0) {
         const dir = stack.pop()!;
         let entries: import('node:fs').Dirent[];
@@ -671,18 +687,31 @@ export async function collectDiskInserts(
                 if (!resolved) continue;
                 const rowParent = isMacro ? null : resolved.parent;
                 const rowQualified = isMacro ? resolved.unqualified : resolved.qualifiedName;
-                const dedupKey = `${rowQualified}|${relPath}`;
-                if (seenQualified.has(dedupKey)) continue;
-                seenQualified.add(dedupKey);
-                rows.push({
-                    qualifiedName: rowQualified,
-                    unqualified: resolved.unqualified,
-                    parent: rowParent,
-                    kind: isToc ? 'Namespace' : effectiveKind,
-                    filePath: relPath,
-                    anchor: null,
-                    arglist: null
-                });
+                const pushRow = (qName: string, pName: string | null): void => {
+                    const dedupKey = `${qName}|${relPath}`;
+                    if (seenQualified.has(dedupKey)) return;
+                    seenQualified.add(dedupKey);
+                    rows.push({
+                        qualifiedName: qName,
+                        unqualified: resolved.unqualified,
+                        parent: pName,
+                        kind: isToc ? 'Namespace' : effectiveKind,
+                        filePath: relPath,
+                        anchor: null,
+                        arglist: null
+                    });
+                };
+                pushRow(rowQualified, rowParent);
+                // Also index a template-stripped alias (e.g.
+                // `std::basic_string<CharT,Traits,Allocator>::begin` →
+                // `std::basic_string::begin`) so exact lookups from clangd
+                // hit even when the Doxygen tag XML omitted/404'd the member.
+                if (rowParent && rowParent.includes('<')) {
+                    const strippedParent = rowParent.replace(/<[^<>]*>/g, '');
+                    if (strippedParent && strippedParent !== rowParent) {
+                        pushRow(`${strippedParent}::${resolved.unqualified}`, strippedParent);
+                    }
+                }
             }
             if (rows.length === 0) {
                 // Fallback: prose-only or unparseable title. Use the URL stem
@@ -732,7 +761,10 @@ export async function collectCInsertsFromDisk(
  * next sibling"), so the SAX sibling-skipping hazard documented in
  * docs/06-gotchas.md does not apply.
  */
-export async function collectInserts(xmlPath: string): Promise<SymbolInsert[]> {
+export async function collectInserts(
+    xmlPath: string,
+    language: 'en' | 'zh' = 'en'
+): Promise<SymbolInsert[]> {
     const inserts: SymbolInsert[] = [];
     const parser = new SaxesParser({ xmlns: false });
     let compound: CompoundContext | null = null;
@@ -794,7 +826,7 @@ export async function collectInserts(xmlPath: string): Promise<SymbolInsert[]> {
                     member.arglist = text;
                     return;
                 case 'member': {
-                    const sym = buildMemberInsert(compound, member);
+                    const sym = buildMemberInsert(compound, member, language);
                     if (sym) inserts.push(sym);
                     member = null;
                     return;
@@ -818,7 +850,7 @@ export async function collectInserts(xmlPath: string): Promise<SymbolInsert[]> {
                     if (compound.kind === 'file') compound.fileNamespace = text;
                     return;
                 case 'compound': {
-                    const sym = buildCompoundInsert(compound);
+                    const sym = buildCompoundInsert(compound, language);
                     if (sym) inserts.push(sym);
                     compound = null;
                     return;
@@ -862,8 +894,32 @@ function cleanMemberName(raw: string): string {
     return raw.replace(/\s*\(<[^>]+>\)\s*$/, '').trim();
 }
 
-function buildMemberInsert(c: CompoundContext, m: MemberContext): SymbolInsert | null {
+/**
+ * Normalize a `<filename>` or `<anchorfile>` value from cppreference's
+ * Doxygen tag XML into a docset-relative `.html` path under `<language>/`.
+ * Returns `null` for missing paths or `404` sentinel entries emitted by
+ * localized archives (e.g. `zh`) for untranslated/absent pages.
+ */
+function normalizeTagFilePath(raw: string, language: 'en' | 'zh'): string | null {
+    const trimmed = raw.trim().replace(/^\/+/, '');
+    if (!trimmed || trimmed === '404') return null;
+    const withExt = /\.html?$/i.test(trimmed) ? trimmed : `${trimmed}.html`;
+    if (/^(?:en|zh)\//.test(withExt)) {
+        return language === 'zh' && withExt.startsWith('en/')
+            ? `zh/${withExt.slice('en/'.length)}`
+            : withExt;
+    }
+    return `${language}/${withExt}`;
+}
+
+function buildMemberInsert(
+    c: CompoundContext,
+    m: MemberContext,
+    language: 'en' | 'zh' = 'en'
+): SymbolInsert | null {
     if (!m.name) return null;
+    const filePath = normalizeTagFilePath(m.anchorfile, language);
+    if (!filePath) return null;
     const cleaned = cleanMemberName(m.name);
     if (!cleaned) return null;
     const parent = resolveMemberParent(c);
@@ -879,7 +935,7 @@ function buildMemberInsert(c: CompoundContext, m: MemberContext): SymbolInsert |
         unqualified: cleaned,
         parent,
         kind: symbolKind,
-        filePath: m.anchorfile,
+        filePath,
         anchor: m.anchor || null,
         arglist: m.arglist || null
     };
@@ -899,8 +955,13 @@ function resolveMemberParent(c: CompoundContext): string | null {
     }
 }
 
-function buildCompoundInsert(c: CompoundContext): SymbolInsert | null {
+function buildCompoundInsert(
+    c: CompoundContext,
+    language: 'en' | 'zh' = 'en'
+): SymbolInsert | null {
     if (!c.name || !c.filename) return null;
+    const filePath = normalizeTagFilePath(c.filename, language);
+    if (!filePath) return null;
     let kind: string;
     switch (c.kind) {
         case 'class':
@@ -927,7 +988,7 @@ function buildCompoundInsert(c: CompoundContext): SymbolInsert | null {
         unqualified,
         parent,
         kind,
-        filePath: `en/${c.filename}.html`,
+        filePath,
         anchor: null,
         arglist: null
     };

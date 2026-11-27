@@ -79,24 +79,43 @@ interface RawHit {
     arglist: string | null;
 }
 
-/**
- * Map a language filter (`cpp` / `c`) to the cppreference docset's
- * file_path prefix. Symbols under `en/cpp/...` belong to the C++
- * language tree, `en/c/...` to the C tree. We hard-code the prefix
- * (rather than parameterize) because cppreference's offline HTML book
- * has a fixed layout the indexer is built around.
- */
-function langPathPrefix(lang: 'cpp' | 'c'): string {
-    return lang === 'cpp' ? 'en/cpp/' : 'en/c/';
+const STD_ALIAS_MAP: ReadonlyArray<[string, string]> = [
+    ['std::string::', 'std::basic_string::'],
+    ['std::wstring::', 'std::basic_string::'],
+    ['std::u8string::', 'std::basic_string::'],
+    ['std::u16string::', 'std::basic_string::'],
+    ['std::u32string::', 'std::basic_string::'],
+    ['std::string_view::', 'std::basic_string_view::'],
+    ['std::wstring_view::', 'std::basic_string_view::'],
+    ['std::u8string_view::', 'std::basic_string_view::'],
+    ['std::u16string_view::', 'std::basic_string_view::'],
+    ['std::u32string_view::', 'std::basic_string_view::']
+];
+
+function canonicalizeStdAlias(fqn: string): string {
+    for (const [alias, canonical] of STD_ALIAS_MAP) {
+        if (fqn.startsWith(alias)) {
+            return canonical + fqn.slice(alias.length);
+        }
+    }
+    return fqn;
 }
 
 /**
- * Inverse of `langPathPrefix`: given a `file_path`, return which
+ * Map a language filter (`cpp` / `c`) to the cppreference docset's
+ * file_path prefixes across supported docset locales (`en`, `zh`).
+ */
+function langPathPrefixes(lang: 'cpp' | 'c'): [string, string] {
+    return lang === 'cpp' ? ['en/cpp/', 'zh/cpp/'] : ['en/c/', 'zh/c/'];
+}
+
+/**
+ * Inverse of `langPathPrefixes`: given a `file_path`, return which
  * language tree it belongs to, or `undefined` for unrecognized paths.
  */
 export function detectLanguage(filePath: string): 'cpp' | 'c' | undefined {
-    if (filePath.startsWith('en/cpp/')) return 'cpp';
-    if (filePath.startsWith('en/c/')) return 'c';
+    if (/^(?:en|zh)\/cpp\//.test(filePath)) return 'cpp';
+    if (/^(?:en|zh)\/c\//.test(filePath)) return 'c';
     return undefined;
 }
 
@@ -535,6 +554,11 @@ export class IndexDB {
         fqn = stripAbiNamespaces(fqn);
         const exact = this.lookupExact(fqn, docsetId);
         if (exact) return exact;
+        const aliased = canonicalizeStdAlias(fqn);
+        if (aliased !== fqn) {
+            const aliasHit = this.lookupExact(aliased, docsetId);
+            if (aliasHit) return aliasHit;
+        }
         if (fqn.startsWith('::')) {
             const stripped = fqn.slice(2);
             const exactStripped = this.lookupExact(stripped, docsetId);
@@ -558,14 +582,17 @@ export class IndexDB {
         docsetId: number,
         langFilter?: 'cpp' | 'c'
     ): { kind: string; count: number }[] {
-        const langClause = langFilter ? ` AND file_path LIKE ? ESCAPE '\\'` : '';
+        const prefixes = langFilter ? langPathPrefixes(langFilter) : undefined;
+        const langClause = prefixes
+            ? ` AND (file_path LIKE ? ESCAPE '\\' OR file_path LIKE ? ESCAPE '\\')`
+            : '';
         const rows = this.db.selectObjects(
             `SELECT kind, COUNT(*) AS count
          FROM symbols
         WHERE docset_id = ?${langClause}
         GROUP BY kind
         ORDER BY kind`,
-            langFilter ? [docsetId, langPathPrefix(langFilter) + '%'] : [docsetId]
+            prefixes ? [docsetId, prefixes[0] + '%', prefixes[1] + '%'] : [docsetId]
         ) as unknown as { kind: string; count: number }[];
         return rows.map((r) => ({ kind: r.kind, count: Number(r.count) }));
     }
@@ -592,8 +619,11 @@ export class IndexDB {
             parentClause = ` AND s.parent = ?`;
             args.push(parentFilter);
         }
-        const langClause = langFilter ? ` AND s.file_path LIKE ? ESCAPE '\\'` : '';
-        if (langFilter) args.push(langPathPrefix(langFilter) + '%');
+        const prefixes = langFilter ? langPathPrefixes(langFilter) : undefined;
+        const langClause = prefixes
+            ? ` AND (s.file_path LIKE ? ESCAPE '\\' OR s.file_path LIKE ? ESCAPE '\\')`
+            : '';
+        if (prefixes) args.push(prefixes[0] + '%', prefixes[1] + '%');
         args.push(limit);
         const rows = this.db.selectObjects(
             `SELECT s.*, d.name AS docset_name
@@ -615,14 +645,17 @@ export class IndexDB {
         kind: string,
         langFilter?: 'cpp' | 'c'
     ): { parent: string | null; count: number }[] {
-        const langClause = langFilter ? ` AND file_path LIKE ? ESCAPE '\\'` : '';
+        const prefixes = langFilter ? langPathPrefixes(langFilter) : undefined;
+        const langClause = prefixes
+            ? ` AND (file_path LIKE ? ESCAPE '\\' OR file_path LIKE ? ESCAPE '\\')`
+            : '';
         const rows = this.db.selectObjects(
             `SELECT parent, COUNT(*) AS count
          FROM symbols
         WHERE docset_id = ? AND kind = ?${langClause}
         GROUP BY parent
         ORDER BY (parent IS NULL) ASC, parent ASC`,
-            langFilter ? [docsetId, kind, langPathPrefix(langFilter) + '%'] : [docsetId, kind]
+            prefixes ? [docsetId, kind, prefixes[0] + '%', prefixes[1] + '%'] : [docsetId, kind]
         ) as unknown as { parent: string | null; count: number }[];
         return rows.map((r) => ({
             parent: decodeSymbolField(r.parent),

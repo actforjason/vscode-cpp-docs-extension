@@ -27,7 +27,7 @@ import type {
     ResolverStrategy
 } from './types.js';
 import { stripAbiNamespaces, stripTemplateArgs } from '../util/fqn.js';
-import { isExpressionSpecifier } from './cpp-keywords.js';
+import { isExpressionSpecifier, KEYWORDS_TO_SKIP } from './cpp-keywords.js';
 import { raceWithAbort } from '../util/abort.js';
 import { findMatchingParen } from '../util/parse-helpers.js';
 
@@ -93,12 +93,6 @@ const NAMESPACE_HINT_RE = /^\/\/\s+In\s+namespace\s+([A-Za-z_][\w:]*)\s*$/m;
 // We prefer the type over the variable name because cppreference indexes
 // types, not user-named instances (user report 2).
 const VARIABLE_TYPE_RE = /^Type:\s*([^\n]+?)\s*$/m;
-
-// Generic "<rettype> <FQN>(args)" shape from a code-fenced declaration.
-// Captures the qualified name immediately preceding the parameter list.
-// We anchor on `(` because every function-like declaration in clangd /
-// MS C/C++'s hovers ends the name at the open-paren.
-const DECL_NAME_RE = /([A-Za-z_~][\w:~<>,\s*&]*?)\s*\(/;
 
 // MS C/C++ class/struct/namespace markers — bare `class T`, `struct T`,
 // `namespace ns::sub`. These appear as the first line inside MS C/C++'s
@@ -340,48 +334,48 @@ function parseDeclarationLine(decl: string): ParsedHover | undefined {
 function pickFunctionNameFromLine(line: string): string | undefined {
     let i = 0;
     while (i < line.length) {
-        // Find the next identifier-then-paren occurrence.
-        const match = DECL_NAME_RE.exec(line.slice(i));
-        if (!match) return undefined;
-        const captureStartInSlice = match.index;
-        const captureLenInSlice = match[0].length;
-        const namePart = match[1]?.trim();
+        // Find the next `(` at angle-bracket depth 0 so function-pointer
+        // parameter types inside template argument lists (e.g.
+        // `std::transform<Iter, Iter, int (__cdecl *)(int)>(...)`) don't
+        // hijack the parameter-list opener.
+        let angleDepth = 0;
+        let parenIdx = -1;
+        for (let j = i; j < line.length; j++) {
+            const c = line[j];
+            if ((c === '<' || c === '>') && /\boperator\s*[<>=!]*$/.test(line.slice(i, j))) {
+                continue;
+            }
+            if (c === '<') {
+                angleDepth++;
+            } else if (c === '>' && angleDepth > 0) {
+                angleDepth--;
+            } else if (c === '(' && angleDepth === 0) {
+                parenIdx = j;
+                break;
+            }
+        }
+        if (parenIdx === -1) return undefined;
+
+        const namePart = line.slice(i, parenIdx).trim();
         if (!namePart) {
-            // Defensive: advance past this match and keep looking.
-            i += captureStartInSlice + Math.max(1, captureLenInSlice);
+            const closeIdx = findMatchingParen(line, parenIdx);
+            i = closeIdx === -1 ? parenIdx + 1 : closeIdx + 1;
             continue;
         }
         const fqn = trimToQualifiedName(namePart);
         if (!fqn) {
-            i += captureStartInSlice + Math.max(1, captureLenInSlice);
+            const closeIdx = findMatchingParen(line, parenIdx);
+            i = closeIdx === -1 ? parenIdx + 1 : closeIdx + 1;
             continue;
         }
-        // Reject when the captured name is a bare expression specifier.
-        // The unqualified specifier name is what we test (`decltype`, not
-        // `std::decltype` — clangd never qualifies these). When `fqn` is
-        // already qualified (`std::sort`), the last segment is the
-        // function name and the specifier check naturally doesn't apply.
-        // We also strip template args from the last segment so
-        // `static_cast<int>` matches the bare `static_cast` specifier —
-        // template casts (`static_cast<T>(x)`, `dynamic_cast<T>(p)`, ...)
-        // are the same problem class as `decltype(auto)` and must be
-        // skipped past, not returned as the function name.
         const lastWithTemplate = fqn.split('::').pop() ?? fqn;
         const last = lastWithTemplate.split('<')[0] ?? lastWithTemplate;
-        if (isExpressionSpecifier(last)) {
-            // Skip past the entire `specifier(...)` group — find the matching
-            // close paren so we land cleanly on whatever comes after. Without
-            // this advance we'd keep matching the same `decltype(` over and
-            // over because the regex resets to the start of the residual.
-            const sliceStart = i + captureStartInSlice;
-            const parenIdx = line.indexOf('(', sliceStart);
-            if (parenIdx === -1) {
-                // Defensive: shouldn't happen since the regex required `\s*\(`.
-                i = sliceStart + captureLenInSlice;
-                continue;
-            }
+        if (
+            isExpressionSpecifier(last) ||
+            (KEYWORDS_TO_SKIP.has(last) && last !== 'operator')
+        ) {
             const closeIdx = findMatchingParen(line, parenIdx);
-            i = closeIdx === -1 ? sliceStart + captureLenInSlice : closeIdx + 1;
+            i = closeIdx === -1 ? parenIdx + 1 : closeIdx + 1;
             continue;
         }
         return fqn;

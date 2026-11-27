@@ -116,6 +116,14 @@ export function composeResolver(
 
                 const result = await raceStrategy(entry.strategy, ctx, controller, timeoutMs);
                 if (result === undefined) continue;
+                // Skip compiler/CRT internal `__`-prefixed macros (e.g. MSVC's
+                // `__DEFINE_CPP_OVERLOAD_STANDARD_FUNC_0_1` on `strcat`),
+                // except standard `__cpp_*` / `__has_*` feature-test macros,
+                // so the chain falls through to `fallback` for the cursor word.
+                if (entry.name !== 'fallback') {
+                    const lastSeg = result.fqn.split('::').pop() ?? result.fqn;
+                    if (/^__(?!cpp_|has_)/.test(lastSeg)) continue;
+                }
                 // Composer fills `source` only when the strategy left it unset.
                 if (result.source === undefined) {
                     return { ...result, source: entry.name };

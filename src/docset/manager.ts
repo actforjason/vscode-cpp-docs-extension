@@ -2,6 +2,7 @@ import { mkdir } from 'node:fs/promises';
 import * as path from 'node:path';
 import { IndexDB, type ContentHit } from './index.js';
 import {
+    type DocsetLanguage,
     type Fetcher,
     type InstallResult,
     installCppreference
@@ -79,19 +80,22 @@ export class DocsetManager {
 
     async installCppreference(
         onProgress?: ProgressFn,
-        version?: string
+        version?: string,
+        language: DocsetLanguage = 'en'
     ): Promise<CppreferenceInstallSummary> {
         this.requireDb();
         const fetcher = this.opts.fetcher;
         this.log('docset.install.start', {
             version: version ?? 'latest',
+            language,
             source: 'cppreference'
         });
         const result = await installCppreference({
             storageDir: this.cppDir,
             ...(fetcher !== undefined ? { fetcher } : {}),
             ...(onProgress !== undefined ? { onProgress } : {}),
-            ...(version !== undefined ? { version } : {})
+            ...(version !== undefined ? { version } : {}),
+            language
         });
 
         // ALWAYS re-register and re-index, even when the on-disk files are
@@ -134,7 +138,8 @@ export class DocsetManager {
             result.tagXmlPath,
             db,
             docsetId,
-            result.documentsDir
+            result.documentsDir,
+            result.language
         );
         return { status: result.status, version: result.version, inserted: indexed.inserted };
     }

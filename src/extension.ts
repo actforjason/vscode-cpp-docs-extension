@@ -1,5 +1,6 @@
 import * as path from 'node:path';
 import * as vscode from 'vscode';
+import type { DocsetLanguage } from './docset/cppreference-installer.js';
 import { DocsetManager } from './docset/manager.js';
 import type { SymbolHit } from './docset/types.js';
 import { evaluateUpdate } from './docset/update-check.js';
@@ -236,6 +237,9 @@ function readControlVisibility(): {
 }
 
 function readPinnedVersion(): string { return cfg<string>('cppreference.version') ?? 'latest'; }
+function readDocsetLanguage(): DocsetLanguage {
+    return cfg<string>('cppreference.language') === 'zh' ? 'zh' : 'en';
+}
 function readCheckForUpdatesEnabled(): boolean { return cfg<boolean>('cppreference.checkForUpdates') ?? true; }
 
 export async function activate(context: vscode.ExtensionContext): Promise<void> {
@@ -548,6 +552,22 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
                 loaderDeps()
             );
             if (ok) surfaces?.notifyNavigated(target);
+        })
+    );
+
+    // Prompt to reinstall/switch docset when `cppDocs.cppreference.language` changes.
+    context.subscriptions.push(
+        vscode.workspace.onDidChangeConfiguration(async (evt) => {
+            if (!evt.affectsConfiguration('cppDocs.cppreference.language')) return;
+            const lang = readDocsetLanguage();
+            const label = lang === 'zh' ? '简体中文 (zh)' : 'English (en)';
+            const pick = await vscode.window.showInformationMessage(
+                `cppreference language set to ${label}. Install/switch the docset now?`,
+                'Install'
+            );
+            if (pick === 'Install') {
+                await vscode.commands.executeCommand('cppDocs.installCppreference');
+            }
         })
     );
 
@@ -1127,9 +1147,10 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
             try {
                 const pinned = readPinnedVersion();
                 const versionArg = pinned === 'latest' ? undefined : pinned;
+                const language = readDocsetLanguage();
                 const result = await withProgress(
                     'C++ Docs: Installing cppreference',
-                    (report) => docsets!.installCppreference(report, versionArg)
+                    (report) => docsets!.installCppreference(report, versionArg, language)
                 );
                 // Successful install resets the "update available" hint (the user is
                 // now at the version we previously flagged) so the status-bar reverts
@@ -1189,7 +1210,17 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
                 await vscode.window.showInformationMessage('No active C++ Docs page.');
                 return;
             }
-            const upstream = `https://en.cppreference.com/w/${target.pagePath.replace(/\.html$/, '')}`;
+            const pageLang: DocsetLanguage = target.pagePath
+                .replace(/\\/g, '/')
+                .startsWith('zh/')
+                ? 'zh'
+                : readDocsetLanguage();
+            const host = pageLang === 'zh' ? 'zh.cppreference.com' : 'en.cppreference.com';
+            const cleanPath = target.pagePath
+                .replace(/\\/g, '/')
+                .replace(/^(?:en|zh)\//, '')
+                .replace(/\.html$/, '');
+            const upstream = `https://${host}/w/${cleanPath}`;
             await vscode.env.openExternal(vscode.Uri.parse(upstream));
         }),
 
@@ -1246,9 +1277,10 @@ export async function activate(context: vscode.ExtensionContext): Promise<void> 
             try {
                 const pinned = readPinnedVersion();
                 const versionArg = pinned === 'latest' ? undefined : pinned;
+                const language = readDocsetLanguage();
                 const result = await withProgress(
                     'C++ Docs: Checking for cppreference updates',
-                    (report) => docsets!.installCppreference(report, versionArg)
+                    (report) => docsets!.installCppreference(report, versionArg, language)
                 );
                 updateAvailableVersion = undefined;
                 await refreshHasDocsets();
@@ -1319,7 +1351,7 @@ async function runIndexerVersionCheck(
     const stored = globalState.get<number>(INDEXER_VERSION_KEY) ?? 1;
     if (stored >= INDEXER_VERSION) return;
     try {
-        await docsets.installCppreference();
+        await docsets.installCppreference(undefined, undefined, readDocsetLanguage());
         await globalState.update(INDEXER_VERSION_KEY, INDEXER_VERSION);
     } catch {
         // Leave the stored version unchanged so the next activation retries.
@@ -1340,6 +1372,7 @@ async function runUpdateCheck(
     const installed = docsets.listDocsets().find((d) => d.source === 'cppreference');
     const decision = await evaluateUpdate({
         installedVersion: installed?.version ?? undefined,
+        language: readDocsetLanguage(),
         memento: {
             get: (key) => globalState.get<string>(key),
             update: async (key, value) => {

@@ -353,6 +353,19 @@
           "default": "latest",
           "description": "Pin a specific cppreference release tag (e.g. \"20250209\") or \"latest\" to always install the newest release from PeterFeicht/cppreference-doc on GitHub."
         },
+        "cppDocs.cppreference.language": {
+          "type": "string",
+          "enum": [
+            "en",
+            "zh"
+          ],
+          "default": "en",
+          "enumDescriptions": [
+            "English (en.cppreference.com via PeterFeicht/cppreference-doc)",
+            "简体中文 (zh.cppreference.com via myfreeer/cppreference2mshelp)"
+          ],
+          "description": "Language of the cppreference docset to install, index, and link to. Changing this setting requires reinstalling/switching the cppreference docset."
+        },
         "cppDocs.cppreference.checkForUpdates": {
           "type": "boolean",
           "default": true,

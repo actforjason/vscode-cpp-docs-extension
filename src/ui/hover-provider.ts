@@ -313,6 +313,12 @@ export class CppDocsHoverProvider implements vscode.HoverProvider {
             symbolId: hit.id,
             synopsisHtml: highlightSynopsisHtml(snippet.synopsisHtml),
             paragraphHtml: snippet.paragraphHtml,
+            ...(snippet.parametersHtml
+                ? { parametersHtml: highlightSynopsisHtml(snippet.parametersHtml) }
+                : {}),
+            ...(snippet.returnValueHtml
+                ? { returnValueHtml: highlightSynopsisHtml(snippet.returnValueHtml) }
+                : {}),
             pagePath: filePathNoAnchor,
             docsetId: hit.docsetId,
             attributionEnabled: this.deps.attributionEnabled(),
@@ -334,6 +340,8 @@ export interface BuildHoverDeps {
     symbolId: number;
     synopsisHtml: string;
     paragraphHtml: string;
+    parametersHtml?: string;
+    returnValueHtml?: string;
     /** Page path under docset, retained for future link-emission (M6). */
     pagePath: string;
     docsetId: number;
@@ -388,26 +396,89 @@ export function buildHoverMarkdown(deps: BuildHoverDeps): vscode.MarkdownString 
         md.baseUri = vscode.Uri.file(baseDir + trailing);
     }
 
-    md.appendMarkdown(`${HOVER_PROVENANCE_PREFIX} — \`${sanitizeForMarkdown(deps.qualifiedName)}\`\n\n`);
-    if (deps.synopsisHtml) {
-        md.appendMarkdown(deps.synopsisHtml);
+    const formattedSynopsis = deps.synopsisHtml
+        ? formatSynopsisForHover(replaceTtWithCode(deps.synopsisHtml))
+        : undefined;
+    const headerSuffix = formattedSynopsis?.headerHtml
+        ? ` &middot; ${formattedSynopsis.headerHtml}`
+        : '';
+    md.appendMarkdown(
+        `${HOVER_PROVENANCE_PREFIX} — \`${sanitizeForMarkdown(deps.qualifiedName)}\`${headerSuffix}\n\n`
+    );
+    if (formattedSynopsis) {
+        md.appendMarkdown(formattedSynopsis.body);
         md.appendMarkdown('\n\n');
     }
     if (deps.paragraphHtml) {
-        md.appendMarkdown(deps.paragraphHtml);
+        md.appendMarkdown(replaceTtWithCode(deps.paragraphHtml));
         md.appendMarkdown('\n\n');
     }
-    md.appendMarkdown(
-        `[Open full reference](command:cppDocs.openSymbolFromTree?${encodeURIComponent(
-            JSON.stringify([deps.symbolId])
-        )})`
-    );
+    if (deps.parametersHtml) {
+        md.appendMarkdown(replaceTtWithCode(deps.parametersHtml));
+        md.appendMarkdown('\n\n');
+    }
+    if (deps.returnValueHtml) {
+        md.appendMarkdown(replaceTtWithCode(deps.returnValueHtml));
+        md.appendMarkdown('\n\n');
+    }
+    const openRefLink = `[Open full reference](command:cppDocs.openSymbolFromTree?${encodeURIComponent(
+        JSON.stringify([deps.symbolId])
+    )})`;
     if (deps.attributionEnabled) {
         md.appendMarkdown(
-            `\n\n_Source: cppreference.com — Licensed under [CC BY-SA 3.0](https://creativecommons.org/licenses/by-sa/3.0/)_`
+            `_Source: cppreference.com — Licensed under [CC BY-SA 3.0](https://creativecommons.org/licenses/by-sa/3.0/)_ &middot; ${openRefLink}`
         );
+    } else {
+        md.appendMarkdown(openRefLink);
     }
     return md;
+}
+
+function formatSynopsisForHover(html: string): {
+    body: string;
+    headerHtml?: string;
+} {
+    // Match exact `t-dcl` class token (not `t-dcl-sep`, `t-dcl-h`, etc.).
+    const dclCount = (
+        html.match(/<tr\b[^>]*\bclass=["'](?:[^"']*\s)?t-dcl(?:\s[^"']*)?["']/gi) ?? []
+    ).length;
+
+    const headerMatches =
+        html.match(
+            /<tr\b[^>]*\bclass=["'](?:[^"']*\s)?(?:t-dcl-h|t-dsc-header)(?:\s[^"']*)?["'][^>]*>[\s\S]*?<\/tr>/gi
+        ) ?? [];
+
+    let headerHtml: string | undefined;
+    let bodyHtml = html;
+    if (headerMatches.length === 1) {
+        const headerRow = headerMatches[0]!;
+        const extracted = headerRow
+            .replace(/<\/?(?:tr|td|div)\b[^>]*>/gi, ' ')
+            .replace(/\s+/g, ' ')
+            .trim();
+        if (extracted) {
+            headerHtml = extracted;
+            bodyHtml = html.replace(headerRow, '');
+        }
+    }
+
+    if (dclCount < 3) {
+        return {
+            ...(headerHtml ? { headerHtml } : {}),
+            body: bodyHtml
+        };
+    }
+
+    return {
+        ...(headerHtml ? { headerHtml } : {}),
+        body: `<details>\n<summary>Overloads (${dclCount})</summary>\n\n${bodyHtml}\n\n</details>`
+    };
+}
+
+function replaceTtWithCode(html: string): string {
+    return html.replace(/<\/?tt\b[^>]*>/gi, (tag) =>
+        tag.startsWith('</') ? '</code>' : '<code>'
+    );
 }
 
 function sanitizeForMarkdown(name: string): string {
